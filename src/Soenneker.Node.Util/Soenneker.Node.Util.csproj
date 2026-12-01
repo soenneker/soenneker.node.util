@@ -49,11 +49,11 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Dictionaries.Singletons" Version="11.0.151" />
-        <PackageReference Include="Soenneker.Hashing.XxHash" Version="11.0.142" />
-        <PackageReference Include="Soenneker.Locks.Files" Version="11.0.27" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.992" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2355" />
-        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1631" />
+        <PackageReference Include="Soenneker.Dictionaries.Singletons" Version="11.0.152" />
+        <PackageReference Include="Soenneker.Hashing.XxHash" Version="11.0.143" />
+        <PackageReference Include="Soenneker.Locks.Files" Version="11.0.28" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.993" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2356" />
+        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1633" />
     </ItemGroup>
 </Project>
