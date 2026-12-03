@@ -51,9 +51,9 @@
     <ItemGroup>
         <PackageReference Include="Soenneker.Dictionaries.Singletons" Version="11.0.158" />
         <PackageReference Include="Soenneker.Hashing.XxHash" Version="11.0.148" />
-        <PackageReference Include="Soenneker.Locks.Files" Version="11.0.37" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1000" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2367" />
-        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1641" />
+        <PackageReference Include="Soenneker.Locks.Files" Version="11.0.38" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1001" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2368" />
+        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1642" />
     </ItemGroup>
 </Project>
