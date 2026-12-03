@@ -50,10 +50,10 @@
 
     <ItemGroup>
         <PackageReference Include="Soenneker.Dictionaries.Singletons" Version="11.0.159" />
-        <PackageReference Include="Soenneker.Hashing.XxHash" Version="11.0.148" />
+        <PackageReference Include="Soenneker.Hashing.XxHash" Version="11.0.149" />
         <PackageReference Include="Soenneker.Locks.Files" Version="11.0.38" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1001" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2368" />
-        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1642" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1002" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2369" />
+        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1643" />
     </ItemGroup>
 </Project>
