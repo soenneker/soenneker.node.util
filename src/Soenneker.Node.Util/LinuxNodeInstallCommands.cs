@@ -26,9 +26,10 @@ internal static class LinuxNodeInstallCommands
                 {elevate}bash {setup}
                 {elevate}{manager} install -y nodejs
                 """,
-            "zypper" => minimum is null
-                ? $"{elevate}zypper --non-interactive refresh\n{elevate}zypper --non-interactive install nodejs npm"
-                : $"{elevate}zypper --non-interactive refresh\n{elevate}zypper --non-interactive install nodejs{channel} npm{channel}",
+            "zypper" => $"""
+                {elevate}zypper --non-interactive refresh >&2
+                {elevate}zypper --non-interactive install 'nodejs{requirement}' npm >&2
+                """,
             "pacman" => $"{elevate}pacman -S --needed --noconfirm nodejs npm",
             "apk" => $"""
                 if ! {elevate}apk add --no-cache 'nodejs{requirement}' npm; then
