@@ -53,7 +53,7 @@
         <PackageReference Include="Soenneker.Hashing.XxHash" Version="11.0.153" />
         <PackageReference Include="Soenneker.Locks.Files" Version="11.0.45" />
         <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1008" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2383" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2384" />
         <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1654" />
     </ItemGroup>
 </Project>
