@@ -4,7 +4,11 @@ using Soenneker.Extensions.ValueTask;
 using Soenneker.Dictionaries.Singletons;
 using Soenneker.Node.Util.Abstract;
 using System;
+using System.Buffers;
+using System.Globalization;
 using System.IO;
+using System.IO.Hashing;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Soenneker.Extensions.Task;
@@ -439,10 +443,32 @@ public sealed partial class NodeUtil
 
     private async ValueTask<string> ComputeHash(string filePath, CancellationToken ct)
     {
-        string value = await _fileUtil.Read(filePath, false, ct).NoSync();
+        ct.ThrowIfCancellationRequested();
+        await using FileStream stream = _fileUtil.OpenRead(filePath, log: false);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
 
-        string result = XxHash3Util.Hash(value);
+        // Match the existing text fingerprint, including BOM detection and split surrogate pairs.
+        const int chunkSize = 8192;
+        var hash = new XxHash3();
+        Encoder encoder = Encoding.UTF8.GetEncoder();
+        char[] chars = ArrayPool<char>.Shared.Rent(chunkSize);
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(chunkSize));
+        try
+        {
+            int count;
+            do
+            {
+                count = await reader.ReadAsync(chars.AsMemory(0, chunkSize), ct).NoSync();
+                int written = encoder.GetBytes(chars.AsSpan(0, count), bytes, flush: count == 0);
+                hash.Append(bytes.AsSpan(0, written));
+            } while (count != 0);
 
-        return result;
+            return hash.GetCurrentHashAsUInt64().ToString("x16", CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(chars);
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
     }
 }
