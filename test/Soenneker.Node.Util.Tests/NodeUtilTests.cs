@@ -22,16 +22,12 @@ public sealed class NodeUtilTests : HostedUnitTest
     }
 
     [LocalOnly]
-    [Test]
-    [Skip("Manual")]
     public async ValueTask EnsureInstalled()
     {
         string test = await _util.EnsureInstalled(cancellationToken: System.Threading.CancellationToken.None);
     }
 
     [LocalOnly]
-    [Test]
-    [Skip("Manual")]
     public async ValueTask NpmInstall()
     {
         string test = await _util.NpmInstall("C:\\git\\Soenneker\\Quark\\soenneker.quark.gen.tailwind\\test\\Soenneker.Quark.Gen.Tailwind.Demo\\tailwind", cancellationToken: System.Threading.CancellationToken.None);
