@@ -18,7 +18,8 @@ public sealed partial class NodeUtil
         if (cli is null)
             throw new System.IO.FileNotFoundException($"Could not locate npm-cli.js for Node.js '{nodePath}' or npm on PATH. Install npm alongside Node.js or expose a standard npm installation on PATH.");
 
-        _logger.LogInformation("Using Node.js {NodePath} with npm CLI {NpmCli}.", nodePath, cli);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Using Node.js {NodePath} with npm CLI {NpmCli}.", nodePath, cli);
         return new NpmCommand(nodePath, cli, _processUtil);
     }
 }

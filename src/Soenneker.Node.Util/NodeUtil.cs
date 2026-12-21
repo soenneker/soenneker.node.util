@@ -25,6 +25,7 @@ public sealed partial class NodeUtil : INodeUtil
     private static readonly TimeSpan _npmInstallTimeoutWin = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan _npmInstallTimeoutUnix = TimeSpan.FromMinutes(20);
 
+    private static readonly System.Buffers.SearchValues<char> _invalidFileNameChars = System.Buffers.SearchValues.Create(Path.GetInvalidFileNameChars());
     private const string _scriptExecPath = "-e \"console.log(process.execPath)\"";
     private const string _scriptVersion = "-e \"console.log(process.version)\"";
     private const string _scriptExecPathAndVersion = "-e \"console.log(process.execPath + '\\n' + process.version)\"";
@@ -72,17 +73,10 @@ public sealed partial class NodeUtil : INodeUtil
         return "npx";
     }
 
-    public ValueTask<string> GetNpmPath(CancellationToken cancellationToken = default)
+    public async ValueTask<string> GetNpmPath(CancellationToken cancellationToken = default)
     {
         string[] names = RuntimeUtil.IsWindows() ? _npmNamesWindows : _npmNamesUnix;
 
-        return ResolveExecutable(names, defaultCommand: "npm", windowsProbe: ProbeWindowsNpm, macProbe: ProbeMacNpm, linuxProbe: ProbeLinuxNpm,
-            cancellationToken);
-    }
-
-    private async ValueTask<string> ResolveExecutable(string[] names, string defaultCommand, Func<CancellationToken, ValueTask<string?>> windowsProbe,
-        Func<CancellationToken, ValueTask<string?>> macProbe, Func<CancellationToken, ValueTask<string?>> linuxProbe, CancellationToken cancellationToken)
-    {
         if (await TryResolveFromPathEnv(names, cancellationToken)
                 .NoSync() is { } fromPath)
             return fromPath;
@@ -90,16 +84,16 @@ public sealed partial class NodeUtil : INodeUtil
         string? osFound = null;
 
         if (RuntimeUtil.IsWindows())
-            osFound = await windowsProbe(cancellationToken)
+            osFound = await ProbeWindowsNpm(cancellationToken)
                 .NoSync();
         else if (RuntimeUtil.IsMacOs())
-            osFound = await macProbe(cancellationToken)
+            osFound = await ProbeMacNpm(cancellationToken)
                 .NoSync();
         else if (RuntimeUtil.IsLinux())
-            osFound = await linuxProbe(cancellationToken)
+            osFound = await ProbeLinuxNpm(cancellationToken)
                 .NoSync();
 
-        return osFound ?? defaultCommand;
+        return osFound ?? "npm";
     }
 
 
@@ -129,17 +123,17 @@ public sealed partial class NodeUtil : INodeUtil
                 if (len <= 0)
                     continue;
 
-                // Span is used only inside this block and is gone before any await
-                ReadOnlySpan<char> dirSpan = pathEnv.AsSpan(end - len, len)
-                                                    .Trim();
-                if (dirSpan.IsEmpty)
+                ReadOnlySpan<char> segment = pathEnv.AsSpan(end - len, len).TrimStart();
+                if (segment.IsEmpty)
                     continue;
 
-                var dir = dirSpan.ToString().Trim('"');
+                segment = segment.TrimStart('"');
+                int start = end - segment.Length;
+                len = segment.TrimEnd().TrimEnd('"').Length;
 
                 for (var i = 0; i < names.Length; i++)
                 {
-                    string full = Path.Combine(dir, names[i]);
+                    string full = Path.Join(pathEnv.AsSpan(start, len), names[i]);
 
                     if (await _fileUtil.Exists(full, cancellationToken)
                                        .NoSync())
@@ -259,7 +253,8 @@ public sealed partial class NodeUtil : INodeUtil
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not probe Node.js version at {Path}.", nodePath);
+            if (_logger.IsEnabled(LogLevel.Warning))
+                _logger.LogWarning(ex, "Could not probe Node.js version at {Path}.", nodePath);
             return null;
         }
     }
@@ -273,16 +268,21 @@ public sealed partial class NodeUtil : INodeUtil
         if (!TryParseVersion(minVersion, out Version? required))
             return null;
 
+        return (await LocateVersion(required!, cancellationToken).NoSync())?.Path;
+    }
+
+    private async ValueTask<(string Path, ReadOnlyMemory<char> Version)?> LocateVersion(Version required, CancellationToken cancellationToken)
+    {
         string[] commands = RuntimeUtil.IsWindows() ? _nodeCommandsWindows : _nodeCommandsUnix;
 
         for (var i = 0; i < commands.Length; i++)
         {
-            if (await Probe(commands[i], required!, cancellationToken)
+            if (await Probe(commands[i], required, cancellationToken)
                     .NoSync() is { } found)
                 return found;
         }
 
-        return RuntimeUtil.IsWindows() ? await ProbeHostedToolCache(required!, cancellationToken).NoSync() : null;
+        return RuntimeUtil.IsWindows() ? await ProbeHostedToolCache(required, cancellationToken).NoSync() : null;
     }
 
     public async ValueTask<string?> TryLocateAny(CancellationToken cancellationToken = default)
@@ -299,7 +299,7 @@ public sealed partial class NodeUtil : INodeUtil
         return RuntimeUtil.IsWindows() ? await ProbeHostedToolCacheAny(cancellationToken).NoSync() : null;
     }
 
-    private async ValueTask<string?> ProbeHostedToolCache(Version target, CancellationToken cancellationToken)
+    private async ValueTask<(string Path, ReadOnlyMemory<char> Version)?> ProbeHostedToolCache(Version target, CancellationToken cancellationToken)
     {
         string root = Environment.GetEnvironmentVariable("AGENT_TOOLSDIRECTORY") ?? @"C:\hostedtoolcache\windows";
         string nodeRoot = Path.Combine(root, "Node");
@@ -313,8 +313,8 @@ public sealed partial class NodeUtil : INodeUtil
 
         foreach (string verDir in verDirs)
         {
-            string? dirName = Path.GetFileName(verDir);
-            if (string.IsNullOrEmpty(dirName))
+            ReadOnlySpan<char> dirName = Path.GetFileName(verDir.AsSpan());
+            if (dirName.IsEmpty)
                 continue;
 
             if (!Version.TryParse(dirName, out Version? v) || !MeetsMinimumVersion(v, target))
@@ -369,20 +369,21 @@ public sealed partial class NodeUtil : INodeUtil
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Node.js probe failed for {Command}.", command);
+            if (_logger.IsEnabled(LogLevel.Debug))
+                _logger.LogDebug(ex, "Node.js probe failed for {Command}.", command);
             return null;
         }
     }
 
-    private async ValueTask<string?> Probe(string command, Version target, CancellationToken ct)
+    private async ValueTask<(string Path, ReadOnlyMemory<char> Version)?> Probe(string command, Version target, CancellationToken ct)
     {
         try
         {
             string output = await _processUtil.StartAndGetOutput(command, _scriptExecPathAndVersion, "", _probeTimeout, ct)
                                               .NoSync();
 
-            ReadOnlySpan<char> s = output.AsSpan();
-            s = s.Trim();
+            ReadOnlyMemory<char> text = output.AsMemory().Trim();
+            ReadOnlySpan<char> s = text.Span;
 
             int nl = s.LastIndexOf('\n');
             if (nl <= 0)
@@ -390,8 +391,8 @@ public sealed partial class NodeUtil : INodeUtil
 
             ReadOnlySpan<char> execPathSpan = s[..nl]
                 .Trim();
-            ReadOnlySpan<char> versionSpan = s[(nl + 1)..]
-                .Trim();
+            ReadOnlyMemory<char> rawVersion = text[(nl + 1)..].Trim();
+            ReadOnlySpan<char> versionSpan = rawVersion.Span;
 
             if (execPathSpan.IsEmpty || versionSpan.IsEmpty)
                 return null;
@@ -406,7 +407,7 @@ public sealed partial class NodeUtil : INodeUtil
             if (!MeetsMinimumVersion(v, target))
                 return null;
 
-            return execPathSpan.ToString();
+            return (execPathSpan.ToString(), rawVersion);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -414,7 +415,8 @@ public sealed partial class NodeUtil : INodeUtil
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Node.js probe failed for {Command}.", command);
+            if (_logger.IsEnabled(LogLevel.Debug))
+                _logger.LogDebug(ex, "Node.js probe failed for {Command}.", command);
             return null;
         }
     }
@@ -442,7 +444,7 @@ public sealed partial class NodeUtil : INodeUtil
 
     public async ValueTask<string> GetGlobalToolPath(string toolName, CancellationToken cancellationToken = default)
     {
-        if (toolName.IsNullOrWhiteSpace() || Path.GetFileName(toolName) != toolName || toolName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (toolName.IsNullOrWhiteSpace() || Path.GetFileName(toolName) != toolName || toolName.AsSpan().IndexOfAny(_invalidFileNameChars) >= 0)
             throw new InvalidOperationException("A global npm tool name must be a single valid file name.");
 
         string directory = await GetNpmGlobalBinDirectory(cancellationToken)

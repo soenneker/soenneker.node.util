@@ -10,6 +10,14 @@ namespace Soenneker.Node.Util;
 /// <summary>Locates npm CLI scripts in bundled and separate npm installations.</summary>
 public sealed class NpmCliResolver(IFileUtil fileUtil)
 {
+    private static readonly string _cli = Path.Combine("bin", "npm-cli.js");
+    private static readonly string _bundled = Path.Combine("node_modules", "npm", _cli);
+    private static readonly string _libModules = Path.Combine("..", "lib", "node_modules");
+    private static readonly string _lib64Modules = Path.Combine("..", "lib64", "node_modules");
+    private static readonly string _lib = Path.Combine(_libModules, "npm", _cli);
+    private static readonly string _lib64 = Path.Combine(_lib64Modules, "npm", _cli);
+    private static readonly string _shared = Path.Combine("..", "share", "nodejs", "npm", _cli);
+
     /// <summary>Finds npm-cli.js near the Node executable or its symlink target, returning null when absent.</summary>
     public async ValueTask<string?> FindBundled(string nodePath, CancellationToken cancellationToken = default)
     {
@@ -31,9 +39,9 @@ public sealed class NpmCliResolver(IFileUtil fileUtil)
             return null;
 
         string? target = ResolveLink(npmPath);
-        if (target is not null && Path.GetFileName(target) == "npm-cli.js" && await fileUtil.Exists(target, cancellationToken).NoSync())
+        if (target is not null && Path.GetFileName(target.AsSpan()).SequenceEqual("npm-cli.js") && await fileUtil.Exists(target, cancellationToken).NoSync())
             return target;
-        if (Path.GetFileName(npmPath) == "npm-cli.js")
+        if (Path.GetFileName(npmPath.AsSpan()).SequenceEqual("npm-cli.js"))
             return npmPath;
 
         return await FindNear(npmPath, cancellationToken).NoSync() ??
@@ -46,30 +54,38 @@ public sealed class NpmCliResolver(IFileUtil fileUtil)
         if (string.IsNullOrEmpty(directory))
             return null;
 
-        string name = Path.GetFileNameWithoutExtension(executable);
+        string candidate = Path.Combine(directory, _bundled);
+        if (await fileUtil.Exists(candidate, cancellationToken).NoSync())
+            return Path.GetFullPath(candidate);
+
+        candidate = Path.Combine(directory, _lib);
+        if (await fileUtil.Exists(candidate, cancellationToken).NoSync())
+            return Path.GetFullPath(candidate);
+
+        candidate = Path.Combine(directory, _lib64);
+        if (await fileUtil.Exists(candidate, cancellationToken).NoSync())
+            return Path.GetFullPath(candidate);
+
+        // Only versioned executables add distinct npm package names.
+        ReadOnlySpan<char> name = Path.GetFileNameWithoutExtension(executable.AsSpan());
         int suffixStart = name.Length;
         while (suffixStart > 0 && char.IsAsciiDigit(name[suffixStart - 1]))
             suffixStart--;
-        string versionSuffix = name[suffixStart..];
 
-        // Include versioned distro packages and both Unix library-directory conventions.
-        string[] candidates =
-        [
-            Path.Combine(directory, "node_modules", "npm", "bin", "npm-cli.js"),
-            Path.Combine(directory, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-            Path.Combine(directory, "..", "lib64", "node_modules", "npm", "bin", "npm-cli.js"),
-            Path.Combine(directory, "..", "lib", "node_modules", "npm" + versionSuffix, "bin", "npm-cli.js"),
-            Path.Combine(directory, "..", "lib64", "node_modules", "npm" + versionSuffix, "bin", "npm-cli.js"),
-            Path.Combine(directory, "..", "share", "nodejs", "npm", "bin", "npm-cli.js")
-        ];
-
-        foreach (string candidate in candidates)
+        if (suffixStart < name.Length)
         {
+            string package = string.Concat("npm", name[suffixStart..]);
+            candidate = Path.Combine(directory, _libModules, package, _cli);
+            if (await fileUtil.Exists(candidate, cancellationToken).NoSync())
+                return Path.GetFullPath(candidate);
+
+            candidate = Path.Combine(directory, _lib64Modules, package, _cli);
             if (await fileUtil.Exists(candidate, cancellationToken).NoSync())
                 return Path.GetFullPath(candidate);
         }
 
-        return null;
+        candidate = Path.Combine(directory, _shared);
+        return await fileUtil.Exists(candidate, cancellationToken).NoSync() ? Path.GetFullPath(candidate) : null;
     }
 
     private static string? ResolveLink(string path)

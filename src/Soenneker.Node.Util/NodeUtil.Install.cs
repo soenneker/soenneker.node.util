@@ -46,14 +46,15 @@ public sealed partial class NodeUtil
         return RuntimeUtil.IsWindows() ? directory.ToUpperInvariant() : directory;
     }
 
-    public async ValueTask<string> EnsureInstalled(string? minVersion = "24", bool installIfMissing = true, CancellationToken cancellationToken = default)
+    private const string _defaultMinimumVersion = "24";
+
+    public async ValueTask<string> EnsureInstalled(string? minVersion = _defaultMinimumVersion, bool installIfMissing = true, CancellationToken cancellationToken = default)
     {
-        bool anyVersion = minVersion.IsNullOrWhiteSpace();
-
-        _logger.LogInformation("Ensuring Node.js {Version} is installed.", anyVersion ? "any" : minVersion);
-
-        if (anyVersion)
+        if (minVersion.IsNullOrWhiteSpace())
         {
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation("Ensuring Node.js {Version} is installed.", "any");
+
             if (await TryLocateAny(cancellationToken).NoSync() is { } anyPath)
             {
                 await LogVersion(anyPath, cancellationToken);
@@ -74,27 +75,33 @@ public sealed partial class NodeUtil
             throw new InvalidOperationException("Node.js not found.");
         }
 
-        if (!TryParseVersion(minVersion!, out Version? required))
+        return (await EnsureVersion(minVersion, installIfMissing, cancellationToken).NoSync()).Path;
+    }
+
+    private async ValueTask<(string Path, ReadOnlyMemory<char> Version)> EnsureVersion(string minVersion, bool installIfMissing,
+        CancellationToken cancellationToken)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Ensuring Node.js {Version} is installed.", minVersion);
+
+        if (!TryParseVersion(minVersion, out Version? required))
             throw new ArgumentException($"Bad version string \"{minVersion}\".", nameof(minVersion));
 
-        if (await TryLocate(minVersion, cancellationToken).NoSync() is { } path)
-        {
-            await LogVersion(path, cancellationToken);
-            return path;
-        }
-
-        if (installIfMissing)
+        var result = await LocateVersion(required!, cancellationToken).NoSync();
+        if (result is null && installIfMissing)
         {
             await TryInstall(required!, cancellationToken).NoSync();
-
-            if (await TryLocate(minVersion, cancellationToken).NoSync() is { } installed)
-            {
-                await LogVersion(installed, cancellationToken);
-                return installed;
-            }
+            result = await LocateVersion(required!, cancellationToken).NoSync();
         }
 
-        throw new InvalidOperationException($"Node.js {minVersion} not found.");
+        if (result is not { } found)
+            throw new InvalidOperationException($"Node.js {minVersion} not found.");
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Node.js found at {Path}, version {Version}.", found.Path, found.Version.ToString());
+
+        return found;
     }
 
     public async ValueTask TryInstall(Version? version, CancellationToken cancellationToken = default)
@@ -143,7 +150,8 @@ public sealed partial class NodeUtil
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "winget install {WingetId} failed (node may already be installed or install may require elevation).", wingetId);
+                    if (_logger.IsEnabled(LogLevel.Warning))
+                        _logger.LogWarning(ex, "winget install {WingetId} failed (node may already be installed or install may require elevation).", wingetId);
                 }
             }
             else if (await _processUtil.CommandExistsAndRuns("choco", "--version", _existsTimeout, cancellationToken).NoSync())
@@ -168,7 +176,8 @@ public sealed partial class NodeUtil
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "choco install nodejs failed (node may already be installed or install may require elevation).");
+                    if (_logger.IsEnabled(LogLevel.Warning))
+                        _logger.LogWarning(ex, "choco install nodejs failed (node may already be installed or install may require elevation).");
                 }
             }
             else
@@ -195,7 +204,8 @@ public sealed partial class NodeUtil
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "brew install node failed (node may already be installed).");
+                if (_logger.IsEnabled(LogLevel.Warning))
+                    _logger.LogWarning(ex, "brew install node failed (node may already be installed).");
             }
         }
     }
@@ -218,9 +228,9 @@ public sealed partial class NodeUtil
         if (!await _directoryUtil.Exists(directory, cancellationToken).NoSync())
             throw new DirectoryNotFoundException($"Directory not found: {directory}");
 
-        string nodePath = await EnsureInstalled(installIfMissing: true, cancellationToken: cancellationToken).NoSync();
+        var (nodePath, version) = await EnsureVersion(_defaultMinimumVersion, installIfMissing: true, cancellationToken).NoSync();
         NpmCommand npm = await ResolveNpmCommand(nodePath, cancellationToken).NoSync();
-        string nodeVersion = (await _processUtil.StartAndGetOutput(nodePath, _scriptVersion, "", _probeTimeout, cancellationToken).NoSync()).Trim();
+        string nodeVersion = version.ToString();
         string npmVersion = (await npm.Run("--version", directory, _probeTimeout, cancellationToken).NoSync()).Trim();
         string? fingerprint = await ComputeNpmInstallFingerprint(directory, cleanInstall, omitDevDependencies, ignoreScripts, nodeVersion, npmVersion,
             cancellationToken).NoSync();
@@ -249,35 +259,27 @@ public sealed partial class NodeUtil
 
     private async ValueTask<NpmInstallCacheEntry> RunNpmInstall(string directory, NpmInstallRequest request, CancellationToken cancellationToken)
     {
-        string packageJson = Path.Combine(directory, "package.json");
-
-        if (!await _fileUtil.Exists(packageJson, cancellationToken).NoSync())
+        if (_logger.IsEnabled(LogLevel.Warning) && !await _fileUtil.Exists(GetPackageJsonPath(directory), cancellationToken).NoSync())
             _logger.LogWarning("npm install requested but package.json not found in {Directory}.", directory);
 
         if (request.SkipIfUpToDate && request.Fingerprint is not null &&
             await IsNpmInstallUpToDate(directory, request.Fingerprint, cancellationToken).NoSync())
         {
-            _logger.LogInformation("Skipping npm install in {Directory} (node_modules up-to-date).", directory);
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation("Skipping npm install in {Directory} (node_modules up-to-date).", directory);
             return new NpmInstallCacheEntry(request.RequestKey, string.Empty);
         }
 
-        string args = request.CleanInstall ? "ci" : "install";
-
-        if (request.OmitDevDependencies)
-            args += " --omit=dev";
-
-        if (request.IgnoreScripts)
-            args += " --ignore-scripts";
-
-        if (request.NoAudit)
-            args += " --no-audit";
-
-        if (request.NoFund)
-            args += " --no-fund";
+        string args = string.Concat(request.CleanInstall ? "ci" : "install",
+            request.OmitDevDependencies ? " --omit=dev" : "",
+            request.IgnoreScripts ? " --ignore-scripts" : "",
+            request.NoAudit ? " --no-audit" : "",
+            request.NoFund ? " --no-fund" : "");
 
         TimeSpan timeout = RuntimeUtil.IsWindows() ? _npmInstallTimeoutWin : _npmInstallTimeoutUnix;
 
-        _logger.LogInformation("Running {Cmd} {Args} in {Directory}", request.Npm, args, directory);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Running {Cmd} {Args} in {Directory}", request.Npm, args, directory);
 
         // working directory = target directory
         string output = await request.Npm.Run(
@@ -405,7 +407,8 @@ public sealed partial class NodeUtil
 
                 if (!existing.IsNullOrWhiteSpace())
                 {
-                    _logger.LogInformation("pnpm already available at {Path}", existing);
+                    if (_logger.IsEnabled(LogLevel.Information))
+                        _logger.LogInformation("pnpm already available at {Path}", existing);
                     return existing;
                 }
             }
@@ -424,7 +427,8 @@ public sealed partial class NodeUtil
         // Resolve after install
         string pnpmPath = await GetPnpmPath(cancellationToken).NoSync();
 
-        _logger.LogInformation("pnpm installed at {Path}", pnpmPath);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("pnpm installed at {Path}", pnpmPath);
 
         return pnpmPath;
     }

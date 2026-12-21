@@ -42,7 +42,8 @@ public sealed partial class NodeUtil
             string setup = Path.Combine(temp, "nodesource-setup.sh");
             string commands = LinuxNodeInstallCommands.Build(manager, minimum, elevate, setup);
             await _fileUtil.Write(script, "set -eu\n" + commands.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n", cancellationToken: cancellationToken).NoSync();
-            _logger.LogInformation("Installing Node.js {Version} with {PackageManager}.", minimum?.ToString() ?? "latest", manager);
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation("Installing Node.js {Version} with {PackageManager}.", minimum?.ToString() ?? "latest", manager);
             await _processUtil.StartAndGetOutput("/bin/sh", $"\"{script}\"", temp, TimeSpan.FromMinutes(15), cancellationToken).NoSync();
             if (await TryLocate(minimum?.ToString(), cancellationToken).NoSync() is null)
                 throw new InvalidOperationException($"{manager} did not provide runnable Node.js {minimum?.ToString() ?? "latest"}. Check repository availability, architecture support, and older Node installations shadowing the system executable on PATH.");
@@ -67,7 +68,8 @@ public sealed partial class NodeUtil
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Linux command probe failed for {Command}.", command);
+            if (_logger.IsEnabled(LogLevel.Debug))
+                _logger.LogDebug(ex, "Linux command probe failed for {Command}.", command);
             return false;
         }
     }
