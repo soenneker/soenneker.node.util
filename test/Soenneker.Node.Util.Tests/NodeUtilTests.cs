@@ -1,3 +1,5 @@
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.File.Abstract;
 using System.Threading.Tasks;
 using Soenneker.Tests.Attributes.Local;
 using Soenneker.Node.Util.Abstract;
@@ -37,24 +39,24 @@ public sealed class NodeUtilTests : HostedUnitTest
     public async Task NpmInstall_handles_spaces_and_reuses_cache()
     {
         string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "node util test " + System.Guid.NewGuid().ToString("N"));
-        System.IO.Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory);
         try
         {
-            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(directory, "package.json"),
+            await Resolve<IFileUtil>(true).Write(System.IO.Path.Combine(directory, "package.json"),
                 "{\"name\":\"node-util-smoke\",\"version\":\"1.0.0\",\"private\":true}");
             await _util.NpmInstall(directory, ignoreScripts: true);
-            if (!System.IO.File.Exists(System.IO.Path.Combine(directory, "npm-install.lockhash")))
+            if (!await Resolve<IFileUtil>(true).Exists(System.IO.Path.Combine(directory, "npm-install.lockhash")))
                 throw new System.InvalidOperationException("npm install did not write its success marker.");
 
             // npm does not create node_modules for an empty dependency set.
-            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(directory, "node_modules"));
+            await Resolve<IDirectoryUtil>(true).Create(System.IO.Path.Combine(directory, "node_modules"));
             string output = await _util.NpmInstall(directory, ignoreScripts: true);
             if (output != string.Empty)
                 throw new System.InvalidOperationException("The unchanged installation was not reused.");
         }
         finally
         {
-            System.IO.Directory.Delete(directory, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(directory);
         }
     }
 }

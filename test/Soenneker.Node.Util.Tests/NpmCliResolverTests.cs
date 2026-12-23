@@ -41,21 +41,21 @@ public sealed class NpmCliResolverTests(Host host) : HostedUnitTest(host)
     {
         string root = Path.Combine(Path.GetTempPath(), "npm resolver " + Guid.NewGuid().ToString("N"));
         string bin = Path.Combine(root, "bin");
-        Directory.CreateDirectory(bin);
+        await Resolve<IDirectoryUtil>(true).Create(bin);
         try
         {
             string cli = Path.GetFullPath(Path.Combine(bin, relativeCli));
-            Directory.CreateDirectory(Path.GetDirectoryName(cli)!);
+            await Resolve<IDirectoryUtil>(true).Create(Path.GetDirectoryName(cli)!);
             File.WriteAllText(cli, "");
             string npm = Path.Combine(bin, "npm.cmd");
             File.WriteAllText(npm, "");
             if (await new NpmCliResolver(Resolve<IFileUtil>(true)).FindBundled(Path.Combine(bin, "node")) != cli || await new NpmCliResolver(Resolve<IFileUtil>(true)).FindSeparate(npm) != cli)
                 throw new InvalidOperationException("Failed to resolve npm layout: " + relativeCli);
-            File.Delete(cli);
+            await Resolve<IFileUtil>(true).Delete(cli);
             if (await new NpmCliResolver(Resolve<IFileUtil>(true)).FindSeparate(npm) is not null)
                 throw new InvalidOperationException("A wrapper without an npm CLI should not resolve.");
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(root); }
     }
 
     [Test]
@@ -72,17 +72,17 @@ public sealed class NpmCliResolverTests(Host host) : HostedUnitTest(host)
         if (OperatingSystem.IsWindows())
             TUnit.Core.Skip.Test("Unix symlink layout is exercised by the Ubuntu and macOS CI jobs.");
         string root = Path.Combine(Path.GetTempPath(), "npm links " + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        await Resolve<IDirectoryUtil>(true).Create(root);
         try
         {
             string cli = Path.Combine(root, "separate", "npm-cli.js");
-            Directory.CreateDirectory(Path.GetDirectoryName(cli)!);
+            await Resolve<IDirectoryUtil>(true).Create(Path.GetDirectoryName(cli)!);
             File.WriteAllText(cli, "");
             string link = Path.Combine(root, "npm");
             File.CreateSymbolicLink(link, Path.Combine("separate", "npm-cli.js"));
             if (await new NpmCliResolver(Resolve<IFileUtil>(true)).FindSeparate(link) != cli)
                 throw new InvalidOperationException("The npm symlink target was not resolved.");
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(root); }
     }
 }
